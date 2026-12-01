@@ -1,6 +1,6 @@
 # Data directory
-data/*
-!data/README.md
+src/data/*
+!src/data/README.md
 
 # MacOS
 .DS_Store
@@ -10,3 +10,6 @@ data/*
 
 # Vscode
 .vscode/
+
+# PyCache
+src/__pycache__
