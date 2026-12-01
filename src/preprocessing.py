@@ -12,8 +12,8 @@ from torchvision import transforms
 from torchvision.transforms import functional as TF
 
 # Default repository paths
-DEFAULT_ORIGINAL_DIR = Path("data/Original CT Scans")
-DEFAULT_PREPROCESSED_DIR = Path("data/Preprocessed CT scans")
+DEFAULT_ORIGINAL_DIR = Path(__file__).resolve().parent.parent / "data" / "Original CT Scans"
+DEFAULT_PREPROCESSED_DIR = Path(__file__).resolve().parent.parent / "data" / "Preprocessed CT Scans"
 CLASSES: Tuple[str, ...] = ("nCT", "NiCT", "pCT")
 
 # Standard ImageNet normalization statistics for 3-channel (RGB) backbones
