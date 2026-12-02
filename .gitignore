@@ -1,4 +1,6 @@
 # Data directory
+data/*
+!data/README.md
 src/data/*
 !src/data/README.md
 
