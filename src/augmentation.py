@@ -3,21 +3,36 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import numpy as np
+from sklearn.model_selection import train_test_split
 import torch
 from torch.utils.data import DataLoader
 from torchvision import transforms
 
-from preprocessing import (
-    CLASSES,
-    CTScanDataset,
-    DEFAULT_ORIGINAL_DIR,
-    IMAGENET_MEAN,
-    IMAGENET_STD,
-    build_rgb_224_transform,
-    collect_image_records,
-    create_stratified_splits,
-    load_512_grayscale_matrix,
-)
+try:
+    from preprocessing import (
+        CLASSES,
+        CTScanDataset,
+        DEFAULT_ORIGINAL_DIR,
+        IMAGENET_MEAN,
+        IMAGENET_STD,
+        build_rgb_224_transform,
+        collect_image_records,
+        create_stratified_splits,
+        load_512_grayscale_matrix,
+    )
+except ImportError:
+    from src.preprocessing import (
+        CLASSES,
+        CTScanDataset,
+        DEFAULT_ORIGINAL_DIR,
+        IMAGENET_MEAN,
+        IMAGENET_STD,
+        build_rgb_224_transform,
+        collect_image_records,
+        create_stratified_splits,
+        load_512_grayscale_matrix,
+    )
 
 
 class AddGaussianNoise(torch.nn.Module):
@@ -152,18 +167,41 @@ class AugmentedCTScanDataset(CTScanDataset):
         return tensor_224, label
 
 
+def _subsample_split(
+    paths: List[Path],
+    labels: List[int],
+    fraction: float,
+    seed: int,
+) -> Tuple[List[Path], List[int]]:
+    """Stratified subsampling helper for rapid Metal smoke/quick-testing."""
+    if fraction >= 1.0:
+        return paths, labels
+    sub_paths, _, sub_labels, _ = train_test_split(
+        np.array(paths, dtype=object),
+        np.array(labels, dtype=np.int64),
+        train_size=fraction,
+        stratify=labels,
+        random_state=seed,
+    )
+    return sub_paths.tolist(), sub_labels.tolist()
+
+
 def get_augmented_dataloaders(
     batch_size: int = 32,
     num_workers: int = 4,
     seed: int = 42,
     original_dir: Path = DEFAULT_ORIGINAL_DIR,
     pin_memory: bool = True,
+    persistent_workers: bool | None = None,
     enable_hflip: bool = False,
     aug_kwargs: Dict | None = None,
+    subset_fraction: float | None = None,
 ) -> Tuple[DataLoader, DataLoader, DataLoader, Dict[str, int]]:
     """
     Return DataLoaders where ONLY the training split uses strong augmentation,
     while validation and test splits use clean resize + ImageNet normalization.
+    Supports Metal (MPS)-safe `pin_memory`, `persistent_workers`, and optional
+    stratified `subset_fraction` for quick testing.
     """
     file_paths, labels, label_to_idx = collect_image_records(
         original_dir=original_dir,
@@ -178,6 +216,12 @@ def get_augmented_dataloaders(
         seed=seed,
     )
 
+    if subset_fraction is not None and 0.0 < subset_fraction < 1.0:
+        splits = {
+            name: _subsample_split(p, y, fraction=subset_fraction, seed=seed)
+            for name, (p, y) in splits.items()
+        }
+
     train_transform = build_training_augmentation_transform(
         enable_hflip=enable_hflip,
         **(aug_kwargs or {}),
@@ -189,13 +233,16 @@ def get_augmented_dataloaders(
     test_dataset = AugmentedCTScanDataset(*splits["test"], transform=eval_transform)
 
     generator = torch.Generator().manual_seed(seed)
+    effective_pin_memory = bool(pin_memory and torch.cuda.is_available())
+    use_persistent = (num_workers > 0) if persistent_workers is None else (persistent_workers and num_workers > 0)
 
     train_loader = DataLoader(
         train_dataset,
         batch_size=batch_size,
         shuffle=True,
         num_workers=num_workers,
-        pin_memory=pin_memory,
+        pin_memory=effective_pin_memory,
+        persistent_workers=use_persistent,
         generator=generator,
     )
     val_loader = DataLoader(
@@ -203,14 +250,16 @@ def get_augmented_dataloaders(
         batch_size=batch_size,
         shuffle=False,
         num_workers=num_workers,
-        pin_memory=pin_memory,
+        pin_memory=effective_pin_memory,
+        persistent_workers=use_persistent,
     )
     test_loader = DataLoader(
         test_dataset,
         batch_size=batch_size,
         shuffle=False,
         num_workers=num_workers,
-        pin_memory=pin_memory,
+        pin_memory=effective_pin_memory,
+        persistent_workers=use_persistent,
     )
 
     return train_loader, val_loader, test_loader, label_to_idx
