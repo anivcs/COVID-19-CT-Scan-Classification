@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -19,6 +20,44 @@ CLASSES: Tuple[str, ...] = ("nCT", "NiCT", "pCT")
 # Standard ImageNet normalization statistics for 3-channel (RGB) backbones
 IMAGENET_MEAN: Tuple[float, float, float] = (0.485, 0.456, 0.406)
 IMAGENET_STD: Tuple[float, float, float] = (0.229, 0.224, 0.225)
+
+
+def get_device(prefer: str | None = None) -> torch.device:
+    """
+    Select compute device with Apple Metal (MPS) support:
+    if `prefer` is provided ('mps', 'cuda', 'cpu'), validate and use it;
+    otherwise prefer CUDA -> Apple Metal (MPS) -> CPU.
+    """
+    if prefer is not None:
+        key = prefer.lower()
+        if key == "cuda":
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA requested but torch.cuda.is_available() is False.")
+            return torch.device("cuda")
+        if key == "mps":
+            if not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+                raise RuntimeError("Apple Metal (MPS) requested but torch.backends.mps.is_available() is False.")
+            return torch.device("mps")
+        if key == "cpu":
+            return torch.device("cpu")
+        raise ValueError(f"Unsupported device preference: {prefer!r}")
+
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
+def seed_everything(seed: int = 42) -> None:
+    """Seed Python, NumPy, and PyTorch (CPU, CUDA, and Apple Metal MPS)."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    if hasattr(torch, "mps") and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        torch.mps.manual_seed(seed)
 
 
 def collect_image_records(
@@ -196,8 +235,9 @@ def get_dataloaders(
     seed: int = 42,
     original_dir: Path = DEFAULT_ORIGINAL_DIR,
     pin_memory: bool = True,
+    persistent_workers: bool | None = None,
 ) -> Tuple[DataLoader, DataLoader, DataLoader, Dict[str, int]]:
-    """Build stratified train, validation, and test DataLoaders."""
+    """Build stratified train, validation, and test DataLoaders (Metal/MPS-safe)."""
     file_paths, labels, label_to_idx = collect_image_records(
         original_dir=original_dir,
         classes=CLASSES,
@@ -217,13 +257,17 @@ def get_dataloaders(
     test_dataset = CTScanDataset(*splits["test"], transform=rgb_transform)
 
     generator = torch.Generator().manual_seed(seed)
+    # pin_memory is only supported on CUDA; disabling it on MPS/CPU avoids warnings
+    effective_pin_memory = bool(pin_memory and torch.cuda.is_available())
+    use_persistent = (num_workers > 0) if persistent_workers is None else (persistent_workers and num_workers > 0)
 
     train_loader = DataLoader(
         train_dataset,
         batch_size=batch_size,
         shuffle=True,
         num_workers=num_workers,
-        pin_memory=pin_memory,
+        pin_memory=effective_pin_memory,
+        persistent_workers=use_persistent,
         generator=generator,
     )
     val_loader = DataLoader(
@@ -231,14 +275,16 @@ def get_dataloaders(
         batch_size=batch_size,
         shuffle=False,
         num_workers=num_workers,
-        pin_memory=pin_memory,
+        pin_memory=effective_pin_memory,
+        persistent_workers=use_persistent,
     )
     test_loader = DataLoader(
         test_dataset,
         batch_size=batch_size,
         shuffle=False,
         num_workers=num_workers,
-        pin_memory=pin_memory,
+        pin_memory=effective_pin_memory,
+        persistent_workers=use_persistent,
     )
 
     return train_loader, val_loader, test_loader, label_to_idx

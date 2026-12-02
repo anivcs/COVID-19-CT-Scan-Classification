@@ -1,0 +1,4 @@
+model,display_name,params,accuracy,macro_f1,roc_auc_macro,pct_roc_auc,pct_recall_argmax,pct_precision_argmax,pct_f1_argmax,pct_threshold,pct_recall_tuned,pct_precision_tuned,tuned_accuracy,pct_fn_argmax,pct_fn_tuned,ms_per_image
+baseline_cnn,Baseline CNN (Scratch),1701667,73.79,74.59,0.9519,0.9374,96.5,46.47,62.73,0.5,96.5,46.47,73.79,21,21,8.68
+kaggle_custom_cnn,Kaggle Custom SE-CNN (Scratch),1371907,96.24,95.94,0.994,0.9941,95.17,94.22,94.69,0.38,96.0,91.43,95.77,29,24,27.92
+resnet50,ResNet-50 (Pretrained),23514179,98.24,98.06,0.9992,0.9993,97.67,97.34,97.5,0.29,98.33,96.72,98.27,14,10,71.84
